@@ -1,0 +1,418 @@
+local Library = {}
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local DefaultTheme = {
+    Background = Color3.fromRGB(15, 18, 28),
+    Sidebar = Color3.fromRGB(21, 25, 38),
+    Card = Color3.fromRGB(29, 34, 50),
+    Accent = Color3.fromRGB(65, 145, 255),
+    Text = Color3.fromRGB(240, 245, 255),
+    Muted = Color3.fromRGB(155, 165, 185)
+}
+
+local function create(class, props, parent)
+    local obj = Instance.new(class)
+    for key, value in pairs(props) do
+        obj[key] = value
+    end
+    obj.Parent = parent
+    return obj
+end
+
+local function round(obj, radius)
+    create("UICorner", {
+        CornerRadius = UDim.new(0, radius)
+    }, obj)
+end
+
+local function animate(obj, props)
+    TweenService:Create(
+        obj,
+        TweenInfo.new(0.18),
+        props
+    ):Play()
+end
+
+local function run(callback, ...)
+    if type(callback) == "function" then
+        local ok, err = pcall(callback, ...)
+        if not ok then
+            warn("[infX] " .. tostring(err))
+        end
+    end
+end
+
+function Library:CreateWindow(config)
+    config = config or {}
+
+    local Theme = table.clone(DefaultTheme)
+
+    for key, value in pairs(config.Theme or {}) do
+        if DefaultTheme[key] ~= nil
+            and typeof(value) == "Color3" then
+            Theme[key] = value
+        end
+    end
+
+    local Window = {}
+    local connections = {}
+    local pages = {}
+    local selected = nil
+    local destroyed = false
+
+    local player = Players.LocalPlayer
+    local gui = create("ScreenGui", {
+        Name = "infXLibrary",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    }, player:WaitForChild("PlayerGui"))
+
+    local main = create("Frame", {
+        Size = UDim2.fromOffset(350, 270),
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = Theme.Background,
+        BorderSizePixel = 0,
+        Active = true
+    }, gui)
+
+    round(main, 8)
+
+    create("UIStroke", {
+        Color = Theme.Accent,
+        Thickness = 2
+    }, main)
+
+    local scale = create("UIScale", {
+        Scale = 1
+    }, main)
+
+    local camera = workspace.CurrentCamera
+
+    local function resize()
+        if not camera then return end
+        local viewport = camera.ViewportSize
+        scale.Scale = math.max(0.1, math.min(
+            1,
+            (viewport.X - 16) / 350,
+            (viewport.Y - 16) / 270
+        ))
+    end
+
+    resize()
+
+    if camera then
+        table.insert(connections,
+            camera:GetPropertyChangedSignal("ViewportSize")
+                :Connect(resize)
+        )
+    end
+
+    local header = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 36),
+        BackgroundColor3 = Theme.Sidebar,
+        BorderSizePixel = 0,
+        Active = true
+    }, main)
+
+    round(header, 8)
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -85, 1, 0),
+        Position = UDim2.fromOffset(12, 0),
+        BackgroundTransparency = 1,
+        Text = config.Title or "infX HUB",
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, header)
+
+    local function headerButton(label, x)
+        local button = create("TextButton", {
+            Size = UDim2.fromOffset(28, 26),
+            Position = UDim2.new(1, x, 0, 5),
+            BackgroundColor3 = Theme.Card,
+            Text = label,
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 16,
+            BorderSizePixel = 0
+        }, header)
+
+        round(button, 5)
+        return button
+    end
+
+    local minimize = headerButton("-", -64)
+    local close = headerButton("X", -32)
+
+    local sidebar = create("ScrollingFrame", {
+        Position = UDim2.fromOffset(0, 36),
+        Size = UDim2.new(0, 100, 1, -36),
+        BackgroundColor3 = Theme.Sidebar,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = Theme.Accent,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.new()
+    }, main)
+
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 5),
+        PaddingRight = UDim.new(0, 5)
+    }, sidebar)
+
+    create("UIListLayout", {
+        Padding = UDim.new(0, 5)
+    }, sidebar)
+
+    local content = create("Frame", {
+        Position = UDim2.fromOffset(105, 42),
+        Size = UDim2.new(1, -111, 1, -48),
+        BackgroundTransparency = 1
+    }, main)
+
+    local restore = create("TextButton", {
+        Size = UDim2.fromOffset(46, 36),
+        Position = UDim2.new(1, -56, 0, 12),
+        BackgroundColor3 = Theme.Background,
+        TextColor3 = Theme.Text,
+        Text = "infX",
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+        Visible = false
+    }, gui)
+
+    round(restore, 6)
+
+    create("UIStroke", {
+        Color = Theme.Accent,
+        Thickness = 2
+    }, restore)
+
+    minimize.Activated:Connect(function()
+        main.Visible = false
+        restore.Visible = true
+    end)
+
+    restore.Activated:Connect(function()
+        main.Visible = true
+        restore.Visible = false
+    end)
+
+    -- Mobile and PC dragging
+    local dragging = false
+    local dragInput
+    local start
+    local initial
+
+    header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragInput = input
+            start = input.Position
+            initial = main.Position
+        end
+    end)
+
+    table.insert(connections, UIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+
+        if input == dragInput
+            or (dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement) then
+
+            local delta = input.Position - start
+            main.Position = UDim2.new(
+                initial.X.Scale,
+                initial.X.Offset + delta.X,
+                initial.Y.Scale,
+                initial.Y.Offset + delta.Y
+            )
+        end
+    end))
+
+    table.insert(connections, UIS.InputEnded:Connect(function(input)
+        if input == dragInput then
+            dragging = false
+        end
+    end))
+
+    function Window:Destroy()
+        if destroyed then return end
+        destroyed = true
+
+        for _, connection in ipairs(connections) do
+            connection:Disconnect()
+        end
+
+        gui:Destroy()
+    end
+
+    close.Activated:Connect(function()
+        Window:Destroy()
+    end)
+
+    function Window:Notify(message)
+        if destroyed then return end
+
+        local notification = create("TextLabel", {
+            Size = UDim2.fromOffset(230, 36),
+            Position = UDim2.new(0.5, -115, 1, -45),
+            BackgroundColor3 = Theme.Card,
+            TextColor3 = Theme.Text,
+            Text = tostring(message),
+            TextSize = 13,
+            Font = Enum.Font.GothamMedium,
+            TextWrapped = true,
+            BorderSizePixel = 0
+        }, gui)
+
+        round(notification, 6)
+
+        create("UIStroke", {
+            Color = Theme.Accent,
+            Thickness = 1
+        }, notification)
+
+        task.delay(2.5, function()
+            notification:Destroy()
+        end)
+    end
+
+    function Window:CreateTab(name)
+        local Tab = {}
+
+        local tabButton = create("TextButton", {
+            Size = UDim2.new(1, 0, 0, 30),
+            BackgroundColor3 = Theme.Card,
+            Text = name,
+            TextColor3 = Theme.Text,
+            TextSize = 12,
+            Font = Enum.Font.GothamMedium,
+            BorderSizePixel = 0
+        }, sidebar)
+
+        round(tabButton, 5)
+
+        local page = create("ScrollingFrame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = Theme.Accent,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(),
+            Visible = false
+        }, content)
+
+        create("UIListLayout", {
+            Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder
+        }, page)
+
+        local function selectTab()
+            for _, item in ipairs(pages) do
+                item.page.Visible = false
+                item.button.BackgroundColor3 = Theme.Card
+            end
+
+            page.Visible = true
+            tabButton.BackgroundColor3 = Theme.Accent
+            selected = tabButton
+        end
+
+        table.insert(pages, {
+            page = page,
+            button = tabButton
+        })
+
+        tabButton.Activated:Connect(selectTab)
+
+        if not selected then
+            selectTab()
+        end
+
+        function Tab:CreateButton(cfg)
+            cfg = cfg or {}
+
+            local button = create("TextButton", {
+                Size = UDim2.new(1, -4, 0, 34),
+                BackgroundColor3 = Theme.Card,
+                Text = cfg.Name or "Button",
+                TextColor3 = Theme.Text,
+                Font = Enum.Font.GothamMedium,
+                TextSize = 13,
+                BorderSizePixel = 0
+            }, page)
+
+            round(button, 5)
+
+            button.Activated:Connect(function()
+                animate(button, {
+                    BackgroundColor3 = Theme.Accent
+                })
+
+                task.delay(0.18, function()
+                    if button.Parent then
+                        animate(button, {
+                            BackgroundColor3 = Theme.Card
+                        })
+                    end
+                end)
+
+                run(cfg.Callback)
+            end)
+
+            return button
+        end
+
+        function Tab:CreateToggle(cfg)
+            cfg = cfg or {}
+            local enabled = cfg.Default == true
+
+            local button = create("TextButton", {
+                Size = UDim2.new(1, -4, 0, 34),
+                BackgroundColor3 = Theme.Card,
+                TextColor3 = Theme.Text,
+                TextSize = 12,
+                Font = Enum.Font.GothamMedium,
+                BorderSizePixel = 0
+            }, page)
+
+            round(button, 5)
+
+            local function update()
+                button.Text = (cfg.Name or "Toggle")
+                    .. (enabled and "  [ON]" or "  [OFF]")
+
+                animate(button, {
+                    BackgroundColor3 = enabled
+                        and Theme.Accent or Theme.Card
+                })
+            end
+
+            update()
+
+            button.Activated:Connect(function()
+                enabled = not enabled
+                update()
+                run(cfg.Callback, enabled)
+            end)
+
+            return button
+        end
+
+        return Tab
+    end
+
+    return Window
+end
+
+return Library
